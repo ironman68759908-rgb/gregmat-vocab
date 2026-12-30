@@ -426,6 +426,52 @@
       display: flex;
       gap: 8px;
     }
+    .group-word-overview {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .gwo-col-title {
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .gwo-col.gwo-a .gwo-col-title { color: var(--a-color); }
+    .gwo-col.gwo-b .gwo-col-title { color: var(--b-color); }
+    .gwo-col.gwo-n .gwo-col-title { color: var(--n-color); }
+    .gwo-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .gwo-chip {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s, border-color 0.12s;
+    }
+    .gwo-a .gwo-chip { background: var(--a-bg); border-color: var(--a-border); color: var(--a-color); }
+    .gwo-b .gwo-chip { background: var(--b-bg); border-color: var(--b-border); color: var(--b-color); }
+    .gwo-n .gwo-chip { background: var(--n-bg); border-color: var(--n-border); color: var(--n-color); }
+    .gwo-chip:hover { transform: translateY(-1px); filter: brightness(0.97); }
+    .word-card.flash-highlight {
+      box-shadow: 0 0 0 3px var(--primary);
+      border-color: var(--primary);
+    }
     .sides-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
@@ -1181,6 +1227,7 @@
       const pageLabel = w.pages.map(p => `G${p}`).join(", ");
       const div = document.createElement("div");
       div.className = "word-card" + (isMem ? " memorized" : "");
+      div.setAttribute("data-word-id", key);
       const pronVisible = showAllPron || revealedProns.has(key);
       div.innerHTML = `
         <div class="word-top">
@@ -1337,15 +1384,51 @@
             <button class="icon-btn" id="nextBtn">${escapeHtml(next.title.split(" vs. ")[0])} →</button>
           </div>
         </div>
+        <div class="group-word-overview" id="groupWordOverview"></div>
         <div class="sides-grid" id="sidesGrid"></div>
       `;
       container.querySelector("#prevBtn").onclick = () => { activeClusterId = prev.id; render(); };
       container.querySelector("#nextBtn").onclick = () => { activeClusterId = next.id; render(); };
 
       const grid = container.querySelector("#sidesGrid");
+      const gwo = container.querySelector("#groupWordOverview");
       const sideA = filtered.filter(w => w.side === "A");
       const sideB = filtered.filter(w => w.side === "B");
       const sideN = filtered.filter(w => w.side === "N");
+
+      function addOverviewCol(cls, label, words) {
+        if (!words.length) return;
+        const col = document.createElement("div");
+        col.className = `gwo-col ${cls}`;
+        col.innerHTML = `<div class="gwo-col-title"><span>${escapeHtml(label)}</span><span>${words.length}</span></div>`;
+        const chips = document.createElement("div");
+        chips.className = "gwo-chips";
+        words.forEach(w => {
+          const btn = document.createElement("button");
+          btn.className = "gwo-chip";
+          btn.textContent = w.word;
+          btn.title = `Click to hear & jump to ${w.word}`;
+          btn.onclick = () => {
+            speakText(w.word, 0.92);
+            const target = container.querySelector(`[data-word-id="${w.word.toLowerCase().replace(/"/g, "")}"]`);
+            if (target) {
+              target.scrollIntoView({ behavior: "smooth", block: "center" });
+              target.classList.add("flash-highlight");
+              setTimeout(() => target.classList.remove("flash-highlight"), 1400);
+            }
+          };
+          chips.appendChild(btn);
+        });
+        col.appendChild(chips);
+        gwo.appendChild(col);
+      }
+      if (!filtered.length) {
+        gwo.style.display = "none";
+      } else {
+        addOverviewCol("gwo-a", c.id === "general-concepts" ? "Standalone Words" : c.sideA, sideA);
+        addOverviewCol("gwo-b", c.sideB, sideB);
+        addOverviewCol("gwo-n", c.id === "general-concepts" ? "Standalone Words" : "Related / Nuance", sideN);
+      }
 
       function addCol(cls, title, words) {
         if (!words.length) return;
