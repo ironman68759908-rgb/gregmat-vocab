@@ -785,6 +785,43 @@
       margin-top: 18px;
       flex-wrap: wrap;
     }
+    .all-words-controls {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .all-words-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 8px;
+    }
+    .all-word-chip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      text-align: center;
+      cursor: pointer;
+      box-shadow: var(--shadow);
+      transition: border-color 0.12s, transform 0.1s, color 0.12s;
+      word-break: break-word;
+    }
+    .all-word-chip:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+      transform: translateY(-1px);
+    }
+    .all-word-chip.is-mem {
+      border-color: var(--ok);
+      background: rgba(22, 163, 74, 0.08);
+    }
+    .all-word-chip.is-star {
+      box-shadow: inset 0 0 0 1px var(--star);
+    }
     .empty-state {
       text-align: center;
       padding: 40px 20px;
@@ -841,6 +878,7 @@
         <button class="toggle-btn" id="togglePron">US IPA Off</button>
         <button class="toggle-btn active" id="toggleEn">English On</button>
         <button class="toggle-btn review-btn" id="reviewBtn">Review (0 due)</button>
+        <button class="toggle-btn" id="allWordsBtn">All Words</button>
         <button class="toggle-btn" id="overviewBtn">All Groups</button>
       </div>
       <div id="content"></div>
@@ -860,7 +898,8 @@
     const SRS_LABELS = ["1 day", "3 days", "1 week", "1 month", "Mastered"];
 
     let srsData = JSON.parse(localStorage.getItem(LS_SRS) || "{}");
-    let viewMode = "normal"; // "normal" | "review"
+    let viewMode = "normal"; // "normal" | "review" | "allwords"
+    let allWordsSort = "az"; // "az" | "cluster" | "page"
     let reviewQueue = [];
     let reviewReveal = false;
     let reviewPracticeAll = false;
@@ -1080,6 +1119,24 @@
         render();
       };
       list.appendChild(ovBtn);
+
+      const allWBtn = document.createElement("button");
+      allWBtn.className = "group-item" + (viewMode === "allwords" ? " active" : "");
+      allWBtn.innerHTML = `
+        <div class="group-item-top">
+          <span>All Words (Words Only)</span>
+          <span class="group-item-count">${STATS.uniqueWords}</span>
+        </div>
+        <div class="group-item-bn bn">শুধু সব শব্দ একসাথে দেখুন</div>
+      `;
+      allWBtn.onclick = () => {
+        viewMode = "allwords";
+        render();
+        if (window.innerWidth <= 900) {
+          document.getElementById("content").scrollIntoView({ behavior: "smooth" });
+        }
+      };
+      list.appendChild(allWBtn);
 
       CLUSTERS.forEach(c => {
         if (q && !(c.title.toLowerCase().includes(q) || c.bn.toLowerCase().includes(q) || c.sideA.toLowerCase().includes(q) || c.sideB.toLowerCase().includes(q))) {
@@ -1551,10 +1608,72 @@
       }
     }
 
+    function renderAllWordsView(container) {
+      const q = searchQuery.trim().toLowerCase();
+      let list = ALL_WORDS.filter(w => {
+        if (onlyStarred && !starred.has(w.word.toLowerCase())) return false;
+        if (selectedPage !== "all" && !w.pages.includes(Number(selectedPage))) return false;
+        if (q) return w.word.toLowerCase().includes(q);
+        return true;
+      });
+      if (allWordsSort === "az") {
+        list = [...list].sort((a, b) => a.word.toLowerCase().localeCompare(b.word.toLowerCase()));
+      } else if (allWordsSort === "page") {
+        list = [...list].sort((a, b) => (a.pages[0] - b.pages[0]) || a.word.toLowerCase().localeCompare(b.word.toLowerCase()));
+      } else {
+        list = [...list].sort((a, b) => a.clusterTitle.localeCompare(b.clusterTitle) || a.word.toLowerCase().localeCompare(b.word.toLowerCase()));
+      }
+
+      container.innerHTML = `
+        <div class="detail-header">
+          <div>
+            <h2>All Words (${list.length})</h2>
+            <div class="detail-sub">Words-only top-level view — click any word to hear US pronunciation.</div>
+          </div>
+          <div class="all-words-controls">
+            <select id="allWordsSortSel" style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:12.5px;">
+              <option value="az" ${allWordsSort === "az" ? "selected" : ""}>Sort: A–Z</option>
+              <option value="page" ${allWordsSort === "page" ? "selected" : ""}>Sort: PDF Group (1–32)</option>
+              <option value="cluster" ${allWordsSort === "cluster" ? "selected" : ""}>Sort: Meaning Cluster</option>
+            </select>
+            <button class="icon-btn" id="allWordsBackBtn">← All Groups</button>
+          </div>
+        </div>
+        <div class="all-words-grid" id="allWordsGrid"></div>
+      `;
+      container.querySelector("#allWordsSortSel").onchange = e => {
+        allWordsSort = e.target.value;
+        renderAllWordsView(container);
+      };
+      container.querySelector("#allWordsBackBtn").onclick = () => {
+        viewMode = "normal";
+        activeClusterId = null;
+        render();
+      };
+      const grid = container.querySelector("#allWordsGrid");
+      if (!list.length) {
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">No words match the current filter.</div>`;
+        return;
+      }
+      list.forEach(w => {
+        const key = w.word.toLowerCase();
+        const btn = document.createElement("button");
+        btn.className = "all-word-chip" + (memorized.has(key) ? " is-mem" : "") + (starred.has(key) ? " is-star" : "");
+        btn.textContent = w.word;
+        btn.title = `${w.word} — click to hear US pronunciation (${w.clusterTitle})`;
+        btn.onclick = () => speakText(w.word, 0.92);
+        grid.appendChild(btn);
+      });
+    }
+
     function renderContent() {
       const container = document.getElementById("content");
       if (viewMode === "review") {
         renderReviewView(container);
+        return;
+      }
+      if (viewMode === "allwords") {
+        renderAllWordsView(container);
         return;
       }
       if (searchQuery.trim() || selectedPage !== "all" || onlyStarred) {
@@ -1573,6 +1692,8 @@
     }
 
     function render() {
+      const awb = document.getElementById("allWordsBtn");
+      if (awb) awb.classList.toggle("active", viewMode === "allwords");
       updateStatsUI();
       renderSidebar();
       renderContent();
@@ -1624,6 +1745,10 @@
       reviewPracticeAll = false;
       reviewQueue = getDueKeys();
       reviewReveal = false;
+      render();
+    });
+    document.getElementById("allWordsBtn").addEventListener("click", () => {
+      viewMode = "allwords";
       render();
     });
     document.getElementById("overviewBtn").addEventListener("click", () => {
