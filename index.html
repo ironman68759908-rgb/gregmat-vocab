@@ -916,6 +916,8 @@
       gap: 14px;
     }
     .phon-card {
+      cursor: pointer;
+      transition: transform 0.12s, border-color 0.12s;
       background: var(--surface);
       border: 1px solid var(--border);
       border-top: 4px solid var(--primary);
@@ -925,6 +927,17 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+    }
+    .phon-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--primary);
+    }
+    .phon-open-hint {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--primary);
+      text-align: right;
+      margin-top: 2px;
     }
     .phon-card-head {
       display: flex;
@@ -1207,6 +1220,7 @@
     let viewMode = "normal"; // "normal" | "review" | "allwords"
     let allWordsSort = "az"; // "az" | "cluster" | "page"
     let phonFilter = "all"; // "all" | "same" | "mixed"
+    let activePhonGroup = null; // { clusterId, key } or null
     let reviewQueue = [];
     let reviewReveal = false;
     let reviewPracticeAll = false;
@@ -2109,7 +2123,95 @@
       return result;
     }
 
+    function renderPhoneticsDetail(container, g) {
+      const c = g.cluster;
+      const sideA = g.words.filter(w => w.side === "A");
+      const sideB = g.words.filter(w => w.side === "B");
+      const sideN = g.words.filter(w => w.side === "N");
+      container.innerHTML = `
+        <div class="detail-header">
+          <div>
+            <h2>${escapeHtml(g.label)} — #${c.num} ${escapeHtml(c.title)}</h2>
+            <div class="detail-sub bn">${escapeHtml(c.bn)} &nbsp;•&nbsp; ${g.words.length} sound-alike word(s)</div>
+          </div>
+          <div class="nav-btns">
+            <button class="icon-btn" id="phonDetailBack">← All Sound Groups</button>
+            <button class="icon-btn" id="phonDetailOpenCluster">Open Full Cluster</button>
+          </div>
+        </div>
+        <div class="group-word-overview" id="phonGwo"></div>
+        <div class="sides-grid" id="phonSidesGrid"></div>
+      `;
+      container.querySelector("#phonDetailBack").onclick = () => {
+        activePhonGroup = null;
+        renderPhoneticsView(container);
+      };
+      container.querySelector("#phonDetailOpenCluster").onclick = () => {
+        activePhonGroup = null;
+        viewMode = "normal";
+        activeClusterId = c.id;
+        render();
+      };
+
+      const gwo = container.querySelector("#phonGwo");
+      const grid = container.querySelector("#phonSidesGrid");
+
+      function addGwoCol(cls, label, words) {
+        if (!words.length) return;
+        const col = document.createElement("div");
+        col.className = `gwo-col ${cls}`;
+        col.innerHTML = `<div class="gwo-col-title"><span>${escapeHtml(label)}</span><span>${words.length}</span></div>`;
+        const chips = document.createElement("div");
+        chips.className = "gwo-chips";
+        words.forEach(w => {
+          const btn = document.createElement("button");
+          btn.className = "gwo-chip";
+          btn.textContent = w.word;
+          btn.title = `Click to hear & jump to ${w.word}`;
+          btn.onclick = () => {
+            speakText(w.word, 0.92);
+            const target = container.querySelector(`[data-word-id="${w.word.toLowerCase().replace(/"/g, "")}"]`);
+            if (target) {
+              target.scrollIntoView({ behavior: "smooth", block: "center" });
+              target.classList.add("flash-highlight");
+              setTimeout(() => target.classList.remove("flash-highlight"), 1400);
+            }
+          };
+          chips.appendChild(btn);
+        });
+        col.appendChild(chips);
+        gwo.appendChild(col);
+      }
+      addGwoCol("gwo-a", c.id === "general-concepts" ? "Standalone Words" : c.sideA, sideA);
+      addGwoCol("gwo-b", c.sideB, sideB);
+      addGwoCol("gwo-n", c.id === "general-concepts" ? "Standalone Words" : "Related / Nuance", sideN);
+
+      function addCol(cls, title, words) {
+        if (!words.length) return;
+        const col = document.createElement("div");
+        col.className = `side-column ${cls}`;
+        col.innerHTML = `<div class="side-heading"><span>${escapeHtml(title)}</span><span>${words.length}</span></div>`;
+        words.forEach(w => col.appendChild(makeWordCard(w, false)));
+        grid.appendChild(col);
+      }
+      addCol("side-a", c.id === "general-concepts" ? "Standalone Core Concepts" : `Side A — ${c.sideA}`, sideA);
+      addCol("side-b", `Side B (Antonyms) — ${c.sideB}`, sideB);
+      addCol("side-n", c.id === "general-concepts" ? "Standalone Core Concepts" : "Related / Nuance", sideN);
+    }
+
     function renderPhoneticsView(container) {
+      if (activePhonGroup) {
+        const tc = CLUSTERS.find(c => c.id === activePhonGroup.clusterId);
+        if (tc) {
+          const allG = buildPhoneticGroups([tc]);
+          const found = allG.find(x => x.key === activePhonGroup.key);
+          if (found) {
+            renderPhoneticsDetail(container, found);
+            return;
+          }
+        }
+        activePhonGroup = null;
+      }
       const q = searchQuery.trim().toLowerCase();
       const scopeClusters = activeClusterId
         ? CLUSTERS.filter(c => c.id === activeClusterId)
@@ -2175,8 +2277,16 @@
             <button class="phon-cluster-link" title="Open full cluster">#${g.cluster.num} ${escapeHtml(g.cluster.title)}</button>
           </div>
           <div class="phon-words"></div>
+          <div class="phon-open-hint">Open side-by-side →</div>
         `;
-        card.querySelector(".phon-cluster-link").onclick = () => {
+        card.onclick = () => {
+          activePhonGroup = { clusterId: g.cluster.id, key: g.key };
+          renderPhoneticsView(container);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        };
+        card.querySelector(".phon-cluster-link").onclick = (ev) => {
+          ev.stopPropagation();
+          activePhonGroup = null;
           viewMode = "normal";
           activeClusterId = g.cluster.id;
           render();
@@ -2192,7 +2302,7 @@
             </div>
             <span class="phon-side-tag">${w.side === "A" ? "Side A" : w.side === "B" ? "Side B" : "•"}</span>
           `;
-          row.onclick = () => speakText(w.word, 0.92);
+          row.onclick = (ev) => { ev.stopPropagation(); speakText(w.word, 0.92); };
           listEl.appendChild(row);
         });
         grid.appendChild(card);
@@ -2287,6 +2397,7 @@
       render();
     });
     document.getElementById("phonBtn").addEventListener("click", () => {
+      activePhonGroup = null;
       viewMode = (viewMode === "phonetics") ? "normal" : "phonetics";
       render();
     });
