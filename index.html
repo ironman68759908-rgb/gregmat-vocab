@@ -746,6 +746,42 @@
     .srs-due { background: rgba(190, 18, 60, 0.14); color: var(--b-color); border: 1px solid var(--b-border); }
     .srs-wait { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--border); }
     .srs-mastered { background: rgba(22, 163, 74, 0.14); color: var(--ok); border: 1px solid var(--ok); }
+    .sync-pill {
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .sync-pill.synced { color: var(--ok); border-color: rgba(22, 163, 74, 0.4); background: rgba(22, 163, 74, 0.1); }
+    .sync-pill.syncing { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+    .sync-pill.error { color: var(--b-color); border-color: var(--b-border); background: var(--b-bg); }
+    .sync-key-box {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .sync-key-box input {
+      padding: 5px 9px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12px;
+      width: 140px;
+    }
     .review-btn {
       background: var(--primary);
       color: #fff !important;
@@ -923,6 +959,7 @@
         <button class="toggle-btn active" id="toggleMnem">Mnemonics On</button>
         <button class="toggle-btn" id="togglePron">US IPA Off</button>
         <button class="toggle-btn active" id="toggleEn">English On</button>
+        <button class="sync-pill" id="syncPill" title="Click to sync with Supabase cloud database">● Connecting…</button>
         <button class="toggle-btn review-btn" id="reviewBtn">Review (0 due)</button>
         <button class="toggle-btn" id="allWordsBtn">All Words</button>
         <button class="toggle-btn" id="overviewBtn">All Groups</button>
@@ -939,6 +976,149 @@
     const LS_STAR = "gregmat_vocab_starred_v1";
     const LS_THEME = "gregmat_vocab_theme_v1";
     const LS_SRS = "gregmat_vocab_srs_v1";
+    const LS_SYNC_KEY = "gregmat_vocab_sync_key_v1";
+    const SUPABASE_URL = "https://pcpvalxlbebdjvcdugba.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_lP2GpDAVRs-DazjR86xuEQ_ZIC2h_yt";
+    let syncKey = localStorage.getItem(LS_SYNC_KEY) || "default";
+    let syncState = "syncing"; // "synced" | "syncing" | "error"
+    let syncLastMsg = "";
+
+    function setSyncBadge(state, label) {
+      syncState = state;
+      syncLastMsg = label || "";
+      const pill = document.getElementById("syncPill");
+      if (!pill) return;
+      pill.className = "sync-pill " + state;
+      if (state === "synced") pill.textContent = label || "● Synced";
+      else if (state === "syncing") pill.textContent = label || "● Syncing…";
+      else pill.textContent = label || "● Offline";
+    }
+
+    function sbHeaders(extra = {}) {
+      return {
+        "apikey": SUPABASE_KEY,
+        "Content-Type": "application/json",
+        ...extra
+      };
+    }
+
+    function wordToRow(key) {
+      const rec = srsData[key];
+      const isMem = memorized.has(key) || !!rec;
+      const isStar = starred.has(key);
+      return {
+        sync_key: syncKey,
+        word: key,
+        stage: rec ? rec.stage : 0,
+        due_at: rec && rec.due ? rec.due : null,
+        last_reviewed: rec && rec.lastReviewed ? rec.lastReviewed : null,
+        lapses: rec && rec.lapses ? rec.lapses : 0,
+        memorized: isMem,
+        starred: isStar,
+        updated_at: new Date().toISOString()
+      };
+    }
+
+    async function pushWordToCloud(key) {
+      setSyncBadge("syncing", "● Saving…");
+      try {
+        const row = wordToRow(key);
+        if (!row.memorized && !row.starred) {
+          const url = `${SUPABASE_URL}/rest/v1/vocab_progress?sync_key=eq.${encodeURIComponent(syncKey)}&word=eq.${encodeURIComponent(key)}`;
+          const res = await fetch(url, { method: "DELETE", headers: sbHeaders() });
+          if (!res.ok) throw new Error("Delete failed " + res.status);
+        } else {
+          const url = `${SUPABASE_URL}/rest/v1/vocab_progress?on_conflict=sync_key,word`;
+          const res = await fetch(url, {
+            method: "POST",
+            headers: sbHeaders({ "Prefer": "resolution=merge-duplicates,return=minimal" }),
+            body: JSON.stringify(row)
+          });
+          if (!res.ok) throw new Error("Upsert failed " + res.status);
+        }
+        setSyncBadge("synced", "● Synced");
+      } catch (err) {
+        console.warn("Supabase push error:", err);
+        setSyncBadge("error", "● Saved locally");
+      }
+    }
+
+    async function syncWithCloud() {
+      setSyncBadge("syncing", "● Syncing…");
+      try {
+        const url = `${SUPABASE_URL}/rest/v1/vocab_progress?sync_key=eq.${encodeURIComponent(syncKey)}&select=*`;
+        const res = await fetch(url, { method: "GET", headers: sbHeaders() });
+        if (!res.ok) throw new Error("Fetch failed " + res.status);
+        const remoteRows = await res.json();
+        const remoteMap = {};
+        remoteRows.forEach(r => { remoteMap[r.word] = r; });
+
+        // Merge remote -> local (cloud is source of truth for words present on cloud)
+        let changedUI = false;
+        remoteRows.forEach(r => {
+          const k = r.word;
+          if (r.starred) {
+            if (!starred.has(k)) { starred.add(k); changedUI = true; }
+          } else if (starred.has(k)) {
+            starred.delete(k); changedUI = true;
+          }
+          if (r.memorized) {
+            const local = srsData[k];
+            const remoteLR = r.last_reviewed || 0;
+            const localLR = (local && local.lastReviewed) ? local.lastReviewed : 0;
+            if (!local || remoteLR >= localLR) {
+              srsData[k] = {
+                stage: Number(r.stage) || 0,
+                due: r.due_at !== null && r.due_at !== undefined ? Number(r.due_at) : null,
+                lastReviewed: remoteLR || Date.now(),
+                lapses: Number(r.lapses) || 0
+              };
+              memorized.add(k);
+              changedUI = true;
+            }
+          } else if (memorized.has(k) || srsData[k]) {
+            memorized.delete(k);
+            delete srsData[k];
+            changedUI = true;
+          }
+        });
+
+        // Upload any local-only words not yet in Supabase
+        const localKeys = new Set([...memorized, ...starred, ...Object.keys(srsData)]);
+        const toPush = [];
+        localKeys.forEach(k => {
+          if (!remoteMap[k]) {
+            toPush.push(wordToRow(k));
+          } else {
+            const local = srsData[k];
+            const localLR = (local && local.lastReviewed) ? local.lastReviewed : 0;
+            const remoteLR = remoteMap[k].last_reviewed || 0;
+            if (localLR > remoteLR) toPush.push(wordToRow(k));
+          }
+        });
+        if (toPush.length > 0) {
+          const upUrl = `${SUPABASE_URL}/rest/v1/vocab_progress?on_conflict=sync_key,word`;
+          await fetch(upUrl, {
+            method: "POST",
+            headers: sbHeaders({ "Prefer": "resolution=merge-duplicates,return=minimal" }),
+            body: JSON.stringify(toPush)
+          });
+        }
+
+        saveState();
+        saveSrs();
+        setSyncBadge("synced", "● Synced");
+        if (changedUI) {
+          if (viewMode === "review" && !reviewQueue.length) reviewQueue = getDueKeys();
+          render();
+        } else {
+          updateStatsUI();
+        }
+      } catch (err) {
+        console.warn("Supabase sync error:", err);
+        setSyncBadge("error", "● Offline");
+      }
+    }
     const DAY_MS = 24 * 60 * 60 * 1000;
     const SRS_INTERVALS_DAYS = [1, 3, 7, 30]; // 1 day, 3 days, 1 week, 1 month
     const SRS_LABELS = ["1 day", "3 days", "1 week", "1 month", "Mastered"];
@@ -973,6 +1153,7 @@
       memorized.add(key);
       saveState();
       saveSrs();
+      pushWordToCloud(key);
     }
 
     function removeFromSrs(key) {
@@ -980,6 +1161,7 @@
       memorized.delete(key);
       saveState();
       saveSrs();
+      pushWordToCloud(key);
     }
 
     function gradeSrs(key, remembered) {
@@ -1003,6 +1185,7 @@
       memorized.add(key);
       saveState();
       saveSrs();
+      pushWordToCloud(key);
     }
 
     function getDueKeys() {
@@ -1300,6 +1483,7 @@
       div.querySelector("[data-star]").onclick = () => {
         if (starred.has(key)) starred.delete(key); else starred.add(key);
         saveState();
+        pushWordToCloud(key);
         renderContent();
       };
       const cp = div.querySelector("[data-cluster]");
@@ -1586,13 +1770,31 @@
         </div>
         <div id="fcSlot"></div>
         <div class="backup-row">
+          <button class="icon-btn" id="syncNowBtn">↻ Sync with Cloud Now</button>
           <button class="icon-btn" id="exportBtn">Export Progress (.json)</button>
           <button class="icon-btn" id="importBtn">Import Progress (.json)</button>
           <input type="file" id="importFile" accept=".json,application/json" style="display:none" />
         </div>
+        <div class="sync-key-box">
+          <span>Cloud Sync Key (same on Mac & mobile):</span>
+          <input type="text" id="syncKeyInput" value="${escapeHtml(syncKey)}" />
+          <button class="icon-btn" id="saveSyncKeyBtn">Save Key</button>
+        </div>
       `;
       container.innerHTML = html;
       container.querySelector("#backToGroupsBtn").onclick = () => { viewMode = "normal"; render(); };
+      container.querySelector("#syncNowBtn").onclick = () => syncWithCloud();
+      container.querySelector("#saveSyncKeyBtn").onclick = () => {
+        const val = container.querySelector("#syncKeyInput").value.trim() || "default";
+        syncKey = val;
+        localStorage.setItem(LS_SYNC_KEY, val);
+        memorized = new Set();
+        starred = new Set();
+        srsData = {};
+        saveState();
+        saveSrs();
+        syncWithCloud();
+      };
       container.querySelector("#exportBtn").onclick = exportProgress;
       const importInput = container.querySelector("#importFile");
       container.querySelector("#importBtn").onclick = () => importInput.click();
@@ -1861,7 +2063,13 @@
       setSidebarCollapsed(!appEl.classList.contains("sidebar-collapsed"));
     });
 
+    document.getElementById("syncPill").addEventListener("click", () => syncWithCloud());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") syncWithCloud();
+    });
+
     render();
+    syncWithCloud();
   </script>
 </body>
 </html>
