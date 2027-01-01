@@ -472,6 +472,100 @@
       box-shadow: 0 0 0 3px var(--primary);
       border-color: var(--primary);
     }
+    .subgroup-toggle {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg);
+    }
+    .subgroup-toggle button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .subgroup-toggle button.active {
+      background: var(--primary);
+      color: #fff;
+    }
+    .sound-rows-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .sound-row-block {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      box-shadow: var(--shadow);
+    }
+    .sound-row-block.other-row {
+      border-top: 3px dashed var(--border);
+    }
+    .sound-row-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      padding: 7px 11px;
+      border-radius: 9px;
+      background: var(--primary-soft);
+      border-left: 4px solid var(--primary);
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--primary);
+    }
+    .sound-row-block.other-row .sound-row-header {
+      background: var(--surface-alt);
+      border-left-color: var(--muted);
+      color: var(--text);
+    }
+    .sound-row-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    .sound-cell {
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 10px;
+      background: var(--surface);
+    }
+    .sound-cell.cell-a { border-top: 3px solid var(--a-color); }
+    .sound-cell.cell-b { border-top: 3px solid var(--b-color); }
+    .sound-cell.cell-n { border-top: 3px solid var(--n-color); grid-column: 1 / -1; }
+    .sound-cell-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid var(--border);
+    }
+    .cell-a .sound-cell-head { color: var(--a-color); }
+    .cell-b .sound-cell-head { color: var(--b-color); }
+    .cell-n .sound-cell-head { color: var(--n-color); }
+    .sound-empty-cell {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      padding: 14px 8px;
+      border: 1px dashed var(--border);
+      border-radius: 9px;
+      background: var(--bg);
+    }
+    @media (max-width: 780px) {
+      .sound-row-grid { grid-template-columns: 1fr; }
+    }
     .sides-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
@@ -1054,7 +1148,6 @@
         <button class="sync-pill" id="syncPill" title="Click to sync with Supabase cloud database">● Connecting…</button>
         <button class="toggle-btn review-btn" id="reviewBtn">Review (0 due)</button>
         <button class="toggle-btn" id="allWordsBtn">All Words</button>
-        <button class="toggle-btn" id="phonBtn" title="Optional view: group words by similar ending sounds inside each meaning cluster">Sound Groups Off</button>
         <button class="toggle-btn" id="overviewBtn">All Groups</button>
       </div>
       <div id="content"></div>
@@ -1219,8 +1312,7 @@
     let srsData = JSON.parse(localStorage.getItem(LS_SRS) || "{}");
     let viewMode = "normal"; // "normal" | "review" | "allwords"
     let allWordsSort = "az"; // "az" | "cluster" | "page"
-    let phonFilter = "all"; // "all" | "same" | "mixed"
-    let activePhonGroup = null; // { clusterId, key } or null
+    let clusterSubgroupMode = localStorage.getItem("gregmat_vocab_cluster_mode_v1") || "meaning"; // "meaning" | "sound"
     let reviewQueue = [];
     let reviewReveal = false;
     let reviewPracticeAll = false;
@@ -1462,24 +1554,6 @@
       };
       list.appendChild(allWBtn);
 
-      const phonSideBtn = document.createElement("button");
-      phonSideBtn.className = "group-item" + (viewMode === "phonetics" ? " active" : "");
-      phonSideBtn.innerHTML = `
-        <div class="group-item-top">
-          <span>Sound Groups (Phonetics)</span>
-          <span class="group-item-count">🔊</span>
-        </div>
-        <div class="group-item-bn bn">একই উচ্চারণ/ছন্দের শব্দগুলো (ঐচ্ছিক)</div>
-      `;
-      phonSideBtn.onclick = () => {
-        viewMode = "phonetics";
-        render();
-        if (window.innerWidth <= 900) {
-          document.getElementById("content").scrollIntoView({ behavior: "smooth" });
-        }
-      };
-      list.appendChild(phonSideBtn);
-
       CLUSTERS.forEach(c => {
         if (q && !(c.title.toLowerCase().includes(q) || c.bn.toLowerCase().includes(q) || c.sideA.toLowerCase().includes(q) || c.sideB.toLowerCase().includes(q))) {
           return;
@@ -1676,7 +1750,11 @@
             <h2>#${c.num} ${escapeHtml(c.title)}</h2>
             <div class="detail-sub bn">${escapeHtml(c.bn)} &nbsp;•&nbsp; ${filtered.length} words shown (${c.count} total)</div>
           </div>
-          <div class="nav-btns">
+          <div class="nav-btns" style="flex-wrap:wrap;align-items:center;">
+            <div class="subgroup-toggle" role="group" aria-label="Subgroup mode">
+              <button id="modeMeaningBtn" class="${clusterSubgroupMode === "meaning" ? "active" : ""}">Meaning</button>
+              <button id="modeSoundBtn" class="${clusterSubgroupMode === "sound" ? "active" : ""}">Sound</button>
+            </div>
             <button class="icon-btn" id="prevBtn">← ${escapeHtml(prev.title.split(" vs. ")[0])}</button>
             <button class="icon-btn" id="nextBtn">${escapeHtml(next.title.split(" vs. ")[0])} →</button>
           </div>
@@ -1686,6 +1764,16 @@
       `;
       container.querySelector("#prevBtn").onclick = () => { activeClusterId = prev.id; render(); };
       container.querySelector("#nextBtn").onclick = () => { activeClusterId = next.id; render(); };
+      container.querySelector("#modeMeaningBtn").onclick = () => {
+        clusterSubgroupMode = "meaning";
+        localStorage.setItem("gregmat_vocab_cluster_mode_v1", "meaning");
+        renderClusterDetail(container, c);
+      };
+      container.querySelector("#modeSoundBtn").onclick = () => {
+        clusterSubgroupMode = "sound";
+        localStorage.setItem("gregmat_vocab_cluster_mode_v1", "sound");
+        renderClusterDetail(container, c);
+      };
 
       const grid = container.querySelector("#sidesGrid");
       const gwo = container.querySelector("#groupWordOverview");
@@ -1759,9 +1847,76 @@
         grid.appendChild(col);
       }
 
-      addCol("side-a", c.id === "general-concepts" ? "Standalone Core Concepts" : `Side A — ${c.sideA}`, sideA);
-      addCol("side-b", `Side B (Antonyms) — ${c.sideB}`, sideB);
-      addCol("side-n", c.id === "general-concepts" ? "Standalone Core Concepts" : "Related / Nuance", sideN);
+      if (clusterSubgroupMode === "sound" && filtered.length) {
+        grid.className = "sound-rows-wrap";
+        const buckets = {};
+        filtered.forEach(w => {
+          const b = getPhoneticBucket(w);
+          if (!buckets[b.key]) buckets[b.key] = { key: b.key, label: b.label, words: [] };
+          buckets[b.key].words.push(w);
+        });
+        const matched = Object.values(buckets).filter(g => g.words.length >= 2 && g.key !== "other");
+        matched.sort((a, b) => b.words.length - a.words.length || a.label.localeCompare(b.label));
+        const unmatched = Object.values(buckets)
+          .filter(g => g.words.length < 2 || g.key === "other")
+          .flatMap(g => g.words)
+          .sort((a, b) => a.word.toLowerCase().localeCompare(b.word.toLowerCase()));
+
+        function appendSoundRow(title, words, isOther) {
+          if (!words.length) return;
+          const rowA = words.filter(w => w.side === "A").sort((a, b) => a.word.toLowerCase().localeCompare(b.word.toLowerCase()));
+          const rowB = words.filter(w => w.side === "B").sort((a, b) => a.word.toLowerCase().localeCompare(b.word.toLowerCase()));
+          const rowN = words.filter(w => w.side === "N").sort((a, b) => a.word.toLowerCase().localeCompare(b.word.toLowerCase()));
+
+          const block = document.createElement("div");
+          block.className = "sound-row-block" + (isOther ? " other-row" : "");
+          block.innerHTML = `
+            <div class="sound-row-header">
+              <span>${escapeHtml(title)}</span>
+              <span>${words.length} word${words.length === 1 ? "" : "s"}</span>
+            </div>
+            <div class="sound-row-grid"></div>
+          `;
+          const rgrid = block.querySelector(".sound-row-grid");
+
+          function buildCell(cls, label, list) {
+            const cell = document.createElement("div");
+            cell.className = `sound-cell ${cls}`;
+            cell.innerHTML = `<div class="sound-cell-head"><span>${escapeHtml(label)}</span><span>${list.length}</span></div>`;
+            if (!list.length) {
+              const empty = document.createElement("div");
+              empty.className = "sound-empty-cell";
+              empty.textContent = "— none in this sound group —";
+              cell.appendChild(empty);
+            } else {
+              list.forEach(w => cell.appendChild(makeWordCard(w, false)));
+            }
+            return cell;
+          }
+
+          if (c.id === "general-concepts") {
+            const cell = document.createElement("div");
+            cell.className = "sound-cell cell-n";
+            cell.innerHTML = `<div class="sound-cell-head"><span>Standalone Words</span><span>${words.length}</span></div>`;
+            words.forEach(w => cell.appendChild(makeWordCard(w, false)));
+            rgrid.appendChild(cell);
+          } else {
+            rgrid.appendChild(buildCell("cell-a", `Side A — ${c.sideA}`, rowA));
+            rgrid.appendChild(buildCell("cell-b", `Side B — ${c.sideB}`, rowB));
+            if (rowN.length) {
+              rgrid.appendChild(buildCell("cell-n", "Related / Nuance", rowN));
+            }
+          }
+          grid.appendChild(block);
+        }
+
+        matched.forEach(g => appendSoundRow(g.label, g.words, false));
+        if (unmatched.length) appendSoundRow("Other / Unique Sounds (Remaining Words)", unmatched, true);
+      } else {
+        addCol("side-a", c.id === "general-concepts" ? "Standalone Core Concepts" : `Side A — ${c.sideA}`, sideA);
+        addCol("side-b", `Side B (Antonyms) — ${c.sideB}`, sideB);
+        addCol("side-n", c.id === "general-concepts" ? "Standalone Core Concepts" : "Related / Nuance", sideN);
+      }
 
       if (!filtered.length) {
         grid.innerHTML = `<div class="empty-state">No words in this cluster match the current filters.</div>`;
@@ -2065,40 +2220,37 @@
     }
 
     function getPhoneticBucket(w) {
-      const ipaRaw = (w.ipa || "").replace(/[\/ˈˌ]/g, "").trim();
+      const ipa = (w.ipa || "").replace(/[\/ˈˌ]/g, "").trim();
       const word = w.word.toLowerCase();
-      // High-value English sound + spelling endings first (clean & intuitive for learners)
       const rules = [
-        { key: "-ize", label: "-ize / -ise (-aɪz)", test: () => ipaRaw.endsWith("aɪz") || (/(ize|ise)$/.test(word) && ipaRaw.endsWith("z")) },
-        { key: "-ate", label: "-ate (-eɪt)", test: () => ipaRaw.endsWith("eɪt") || (word.endsWith("ate") && ipaRaw.endsWith("ət")) },
-        { key: "-ify", label: "-ify (-əfaɪ)", test: () => ipaRaw.endsWith("faɪ") && word.endsWith("fy") },
-        { key: "-ity", label: "-ity (-əti)", test: () => word.endsWith("ity") && ipaRaw.endsWith("ti") },
-        { key: "-tion", label: "-tion / -sion (-ʃən)", test: () => /(tion|sion)$/.test(word) && (ipaRaw.endsWith("ən") || ipaRaw.endsWith("n")) },
-        { key: "-ous", label: "-ous (-əs)", test: () => word.endsWith("ous") && ipaRaw.endsWith("əs") },
-        { key: "-able", label: "-able / -ible (-əbəl)", test: () => /(able|ible)$/.test(word) && ipaRaw.endsWith("əl") },
-        { key: "-ance", label: "-ance / -ence (-əns)", test: () => /(ance|ence)$/.test(word) && ipaRaw.endsWith("ns") },
-        { key: "-ant", label: "-ant / -ent (-ənt)", test: () => /(ant|ent)$/.test(word) && ipaRaw.endsWith("nt") },
-        { key: "-id", label: "-id (-ɪd / -əd)", test: () => word.endsWith("id") && (ipaRaw.endsWith("ɪd") || ipaRaw.endsWith("əd")) },
-        { key: "-ic", label: "-ic (-ɪk)", test: () => word.endsWith("ic") && ipaRaw.endsWith("ɪk") },
-        { key: "-ive", label: "-ive (-ɪv)", test: () => word.endsWith("ive") && ipaRaw.endsWith("ɪv") },
-        { key: "-ade", label: "-ade (-eɪd)", test: () => word.endsWith("ade") && ipaRaw.endsWith("eɪd") },
-        { key: "-ide", label: "-ide (-aɪd)", test: () => word.endsWith("ide") && ipaRaw.endsWith("aɪd") },
-        { key: "-al", label: "-al (-əl)", test: () => word.endsWith("al") && ipaRaw.endsWith("əl") },
-        { key: "-ary", label: "-ary / -ory (-ɛri / -ɔri)", test: () => /(ary|ory)$/.test(word) && ipaRaw.endsWith("ri") },
-        { key: "-ure", label: "-ure (-ʊr / -jʊr)", test: () => word.endsWith("ure") && (ipaRaw.endsWith("r") || ipaRaw.endsWith("ɚ")) },
-        { key: "-ish", label: "-ish (-ɪʃ)", test: () => word.endsWith("ish") && ipaRaw.endsWith("ɪʃ") },
-        { key: "-ine", label: "-ine (-aɪn / -in)", test: () => word.endsWith("ine") && ipaRaw.endsWith("n") },
-        { key: "-ite", label: "-ite (-aɪt)", test: () => word.endsWith("ite") && ipaRaw.endsWith("aɪt") },
+        { key: "-ate", label: "-ate (-AYT)", test: () => ipa.endsWith("eɪt") || (word.endsWith("ate") && ipa.endsWith("ət")) },
+        { key: "-ize", label: "-ize / -ise (-EYEZ)", test: () => ipa.endsWith("aɪz") || (/(ize|ise)$/.test(word) && ipa.endsWith("z")) },
+        { key: "-ayd", label: "-ade / -aid (-AYD)", test: () => ipa.endsWith("eɪd") },
+        { key: "-eye", label: "-y / -fy (-EYE)", test: () => ipa.endsWith("aɪ") },
+        { key: "-eyed", label: "-ide / -ibe (-EYE + stop)", test: () => ipa.endsWith("aɪd") || ipa.endsWith("aɪb") },
+        { key: "-able", label: "-able / -ible (-uh-bul)", test: () => /(able|ible)$/.test(word) && ipa.endsWith("əl") },
+        { key: "-ance", label: "-ance / -ence (-uns)", test: () => /(ance|ence)$/.test(word) && ipa.endsWith("ns") },
+        { key: "-ant", label: "-ant / -ent (-unt)", test: () => /(ant|ent)$/.test(word) && ipa.endsWith("nt") },
+        { key: "-ous", label: "-ous (-us)", test: () => word.endsWith("ous") && ipa.endsWith("əs") },
+        { key: "-tion", label: "-tion / -sion (-shun)", test: () => /(tion|sion)$/.test(word) && (ipa.endsWith("ən") || ipa.endsWith("n")) },
+        { key: "-id", label: "-id (-id)", test: () => word.endsWith("id") && (ipa.endsWith("ɪd") || ipa.endsWith("əd")) },
+        { key: "-ic", label: "-ic (-ik)", test: () => word.endsWith("ic") && ipa.endsWith("ɪk") },
+        { key: "-ity", label: "-ity (-uh-tee)", test: () => word.endsWith("ity") && ipa.endsWith("ti") },
+        { key: "-ive", label: "-ive (-iv)", test: () => word.endsWith("ive") && ipa.endsWith("ɪv") },
+        { key: "-al", label: "-al (-ul)", test: () => word.endsWith("al") && ipa.endsWith("əl") },
+        { key: "-ary", label: "-ary / -ory (-uh-ree)", test: () => /(ary|ory)$/.test(word) && ipa.endsWith("ri") },
+        { key: "-n", label: "-n / -rn / -wn (-N ending)", test: () => ipa.endsWith("n") && !/(tion|sion)$/.test(word) },
+        { key: "-m", label: "-m (-M ending)", test: () => ipa.endsWith("m") },
+        { key: "-t", label: "-t / -st / -pt (-T ending)", test: () => ipa.endsWith("t") },
       ];
       for (const r of rules) {
         if (r.test()) return { key: r.key, label: r.label };
       }
-      // Fallback: last 2 IPA characters if >= 3 chars
-      if (ipaRaw.length >= 3) {
-        const tail = ipaRaw.slice(-2);
+      if (ipa.length >= 2) {
+        const tail = ipa.slice(-2);
         return { key: "ipa:" + tail, label: `/${tail}/ ending` };
       }
-      return null;
+      return { key: "other", label: "Other / Unique Sounds" };
     }
 
     function buildPhoneticGroups(targetClusters) {
@@ -2319,10 +2471,6 @@
         renderAllWordsView(container);
         return;
       }
-      if (viewMode === "phonetics") {
-        renderPhoneticsView(container);
-        return;
-      }
       if (searchQuery.trim() || selectedPage !== "all" || onlyStarred) {
         if (activeClusterId && !searchQuery.trim()) {
           const c = CLUSTERS.find(x => x.id === activeClusterId);
@@ -2341,8 +2489,6 @@
     function render() {
       const awb = document.getElementById("allWordsBtn");
       if (awb) awb.classList.toggle("active", viewMode === "allwords");
-      const pb = document.getElementById("phonBtn");
-      if (pb) { pb.classList.toggle("active", viewMode === "phonetics"); pb.textContent = viewMode === "phonetics" ? "Sound Groups On" : "Sound Groups Off"; }
       updateStatsUI();
       renderSidebar();
       renderContent();
@@ -2394,11 +2540,6 @@
       reviewPracticeAll = false;
       reviewQueue = getDueKeys();
       reviewReveal = false;
-      render();
-    });
-    document.getElementById("phonBtn").addEventListener("click", () => {
-      activePhonGroup = null;
-      viewMode = (viewMode === "phonetics") ? "normal" : "phonetics";
       render();
     });
     document.getElementById("allWordsBtn").addEventListener("click", () => {
